@@ -1,0 +1,72 @@
+name: Build APK
+
+# Builds an installable Android APK of this fork. No secrets needed:
+# a signing key is generated on the first run and cached for the next ones,
+# so later builds install over earlier ones on the phone.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install MAUI Android workload
+        run: dotnet workload install maui-android
+
+      - name: Restore signing key from cache
+        id: ks-cache
+        uses: actions/cache@v4
+        with:
+          path: tv.keystore
+          key: tv-keystore-v1
+
+      - name: Create signing key (first run only)
+        if: steps.ks-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair -v -keystore tv.keystore -alias tvkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass tvpass123 -keypass tvpass123 \
+            -dname "CN=TV Installer, O=Personal, C=MA"
+
+      - name: Build APK
+        run: |
+          dotnet publish Apps2Samsung.Mobile/Apps2Samsung.Mobile.csproj \
+            -c Release -f net10.0-android \
+            -p:ApplicationId=com.mytv.installer \
+            -p:ApplicationVersion=${{ github.run_number }} \
+            -p:ApplicationDisplayVersion=1.0.${{ github.run_number }} \
+            -p:AndroidKeyStore=true \
+            -p:AndroidSigningKeyStore="$PWD/tv.keystore" \
+            -p:AndroidSigningKeyAlias=tvkey \
+            -p:AndroidSigningStorePass=tvpass123 \
+            -p:AndroidSigningKeyPass=tvpass123 \
+            -o publish/android
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          find publish/android -name "*-Signed.apk" -exec cp {} dist/ \;
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-installer-apk
+          path: dist/*.apk
+          if-no-files-found: error
